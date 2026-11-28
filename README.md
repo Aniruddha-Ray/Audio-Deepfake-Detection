@@ -1,60 +1,190 @@
-> **This repository is archived as the development history.** The maintained version of the project is at **[Aniruddha-Ray/deepfake-voice-guard](https://github.com/Aniruddha-Ray/deepfake-voice-guard)**: a clean layout with the final model (WavLM-Base+), model card, demo guide, CI/CD and all later fixes. This repository keeps the full experiment history (runs 1-9, `audit.md`, `new_plan.md`) and is not updated any more.
+> **This repository is archived as the development history.** The maintained version is **[Aniruddha-Ray/deepfake-voice-guard](https://github.com/Aniruddha-Ray/deepfake-voice-guard)**: a clean layout with the final model, model card, demo guide, CI/CD and all later fixes. This repository keeps the full experiment history (runs 1-9, `audit.md`, `new_plan.md`) and is not updated any more.
 
 # Real-Time Deepfake Voice Detection
 
-**Event:** PSB Hackathon Series 2026
-**Team:** BEing Techies
-**Institution:** Indian Institute of Engineering Science and Technology, Shibpur
+A detector that listens to a phone call and tells a bank's security flow how likely the caller's voice is synthetic, within the first seconds of speech. It returns a score and one of three actions: **allow**, **verify** (ask for an extra check) or **escalate** (send to a human analyst). It never rejects a call by itself.
 
-## Folder layout (local, not in git)
-- `ARTIFACT/`: every trained model bundle (`artifacts` = the final model, run 7 seed 0; `artifacts_run1_asv5` ... `artifacts_run9` = earlier runs) and their DVC pointer files (`*.dvc`).
-- `DATASET/`: the simulated call sets (`dataset_calls*`) and the scam-dialogue sets (`dataset_intent`). The public datasets (ASVspoof 5/2019/2021, In-the-Wild, noise corpora) were removed after the project and go in `DATASET/` when re-downloaded: `dataset5`, `dataset19`, `dataset21`, `dataset_itw`, `dataset_noise`.
-- Code paths: `src/audiodf/config.py` (`REPO_ROOT/DATASET/...`, `REPO_ROOT/ARTIFACT/artifacts`) and `src/configs/*.yaml`.
+**Event:** PSB Hackathon Series 2026 · **Team:** BEing Techies · **Institution:** Indian Institute of Engineering Science and Technology, Shibpur
+**Team members:** Antarikshya Mitra, Aniruddha Ray, Subhadip Bhunia
 
-## Team Members
-* Antarikshya Mitra
-* Aniruddha Ray
-* Subhadip Bhunia
+## Contents
+- [What the system does](#what-the-system-does)
+- [Final model and results](#final-model-and-results)
+- [How it works](#how-it-works)
+- [Repository layout](#repository-layout)
+- [Quick start](#quick-start)
+- [Training and evaluation](#training-and-evaluation)
+- [Deployment](#deployment)
+- [Project history](#project-history)
+- [Limits](#limits)
+- [Where to read more](#where-to-read-more)
+- [References](#references)
 
-## Problem
-DeepFake audio technology has evolved rapidly, enabling near-perfect voice cloning with just seconds of sample audio. This poses critical threats to voice-based authentication systems, financial fraud through impersonation calls, and the spread of misinformation. In 2023 alone, voice fraud losses exceeded $25 billion globally. Traditional detection methods fail against sophisticated AI-generated voices, creating an urgent need for robust, real-time deepfake voice detection solutions.
+## What the system does
+Voice cloning needs only seconds of sample audio, which threatens voice authentication and enables impersonation fraud on calls. This project turns an offline detector into a deployable, call-shaped service:
 
-## Proposed Solution
-Designing and deploying a real-time audio forensics system that detects AI-generated (deepfake) voices within the first 10 seconds of a live call by analyzing spectrogram and MFCC-based features using a hybrid CNN-LSTM and SVM ensemble model. This is integrated with a streaming ETL pipeline and scalable CI/CD-enabled deployment in order to prevent voice-based financial fraud and strengthen authentication systems.
+| Action | Score | Meaning |
+|---|---|---|
+| `allow` | below 0.0060 | nothing unusual |
+| `verify` | 0.0060 or more | cheap step-up check (OTP, knowledge question) |
+| `escalate` | 0.90 or more | strongest check, e.g. an agent call-back. **Never an automatic reject**: at 1 deepfake per 1,000 calls, about 96% of calls at this level would still be genuine people |
 
-## System Architecture & Workflow
-* **Real-Time Data Ingestion:** Captures live audio via VoIP/SIP APIs and streams it in small manageable chunks (0.5-1 sec) using a high-speed Kafka streaming backbone.
-* **Preprocessing & Transformation:** Resamples audio to 16 kHz, applies noise reduction and Voice Activity Detection (VAD), and forms 2-second segments using a 10-second buffer.
-* **Feature Extraction (Parallel):** Extracts Log-Mel Spectrograms alongside MFCC and Spectral Features.
-* **Hybrid Model:** Utilizes a deep learning branch (CNN + LSTM/Transformer via PyTorch) and a classical machine learning branch (SVM + MFCC Features via scikit-learn/LIBSVM).
-* **Ensemble Layer:** Combines outputs using weighted fusion or stacking  to produce a final probability score.
-* **Risk Engine:** Classifies the final probability into High Risk (Block), Medium Risk (Verify), or Low Risk (Allow).
-* **Deployment & CI/CD:** Deployed via FastAPI, Docker, and Kubernetes, orchestrated with automated GitHub Actions on cloud platforms (AWS/GCP).
-* **Monitoring & Output:** Utilizes Prometheus for metrics tracking and Grafana for live dashboards, outputting real-time detection alerts within 10 seconds.
+The score is a ranking value, not a probability. Levels are set for a banking policy: a missed fake costs far more than a verification, so about 1 in 10 genuine phone-line callers is asked to verify.
 
-## Performance Metrics
-Our deepfake voice detection system demonstrates strong real-world performance across critical metrics, showing high robustness against noisy environments and unseen deepfake variations:
-* **Accuracy:** 99.59% on benchmark datasets.
-* **Equal Error Rate (EER):** 0.43%.
-* **False Positive Rate (FPR):** 0.0043.
-* **Recall:** 0.9969.
-* **Latency:** ~0.0085 seconds per audio segment (for each input of 300 frames).
+Around the detector there are two optional helpers, neither of which decides alone:
+- **Explanation agent** (`audiodf explain`): SHAP attribution over 2 s x 4-band regions, a faithfulness check, and a plain-language reason from a template or an optional cloud LLM.
+- **Scam-intent module** (`audiodf intent`): local Whisper transcript plus rules for credential requests, payment redirection and urgency. Intent can only raise the check, never lower it.
 
-## Conclusion & Novelty
-* **Novelty:** Transforms deepfake detection from an offline model into a deployable, real-time fraud prevention product for banking and secure communication systems.
-* **Innovation:** Leverages cutting-edge AI and machine learning algorithms to identify synthetic audio with unprecedented precision.
-* **Speed:** Detects deepfake voices within the first 10 seconds of a live call using a continuous streaming ETL pipeline.
-* **Reliability:** The system is production-ready, featuring a microservices architecture, CI/CD integration, and integrated monitoring for explainability and performance tracking.
+## Final model and results
+**WavLM-Base+ alone (run 7, seed 0).** Top 4 transformer layers fine-tuned, attentive-statistics pooling, small classifier head. It scores 2 s windows (1 s hop); the call score is the mean over windows in the last 10 s, and the first verdict comes after 2 s of speech. Trained on ASVspoof 5 and ASVspoof 2019 LA (train + dev, 22 attack systems) with simulated phone impairments: noise, room echo, bursty packet loss, real codecs (Opus, MP3, Vorbis, G.711, narrowband) rendered with ffmpeg. Thresholds were tuned on attacks and speakers the model never trained on.
+
+The deciding measure is **fakes missed at the verify level** (each set's verify level flags 10% of genuine ASVspoof 2021 callers). EER is reported but never decides.
+
+| Test set | EER at 10 s | Fakes missed per 1,000 |
+|---|---|---|
+| ASVspoof 2021 LA eval (real phone channels) | 9.14% | 83 |
+| Simulated calls v1 | 3.06% | 9 |
+| Simulated calls + babble noise | 7.00% | 8 |
+| Simulated calls v2 (held-out noise, real echo, unseen loss) | 10.78% | 6 |
+| In-the-Wild (real-world deepfakes, never trained on) | 4.47% | 16 |
+| ASVspoof 5 eval | 5.74% | n/a |
+| ASVspoof 2019 LA eval | 5.33% | n/a |
+
+Serving cost: about 53-63 ms per 10 s call on a laptop GPU (float16), roughly 235 simultaneous calls per GPU; a CPU handles about 5. Details, limits and licences: [MODEL_CARD.md](MODEL_CARD.md).
+
+> The first prototype (`AudioDeepfakeModel.ipynb`, SVM + CNN-LSTM on ASVspoof 2019, 99.59% accuracy / 0.43% EER) used an easier benchmark and an older feature version. It is not reproducible with the current code and **not comparable** to the numbers above.
+
+## How it works
+```
+audio chunks (0.5 s, 16 kHz PCM16)
+   |  Kafka topic keyed by call_id      or      FastAPI  POST /predict | WS /stream/{call_id}
+   v
+CallSession (per call): skip silence before speech -> rolling 10 s buffer
+   v
+2 s windows, 1 s hop -> WavLM-Base+ -> P(fake) per window -> mean over the last 10 s
+   v
+risk engine: allow / verify / escalate   (thresholds stored in the model bundle)
+   v
+verdict JSON  (+ Prometheus metrics, optional explanation, optional scam-intent)
+```
+Key design points:
+- **Identical preprocessing for both classes, mirrored in serving:** load, fill digital silence, VAD trim (-45 dBFS), then features. Training removes shortcuts such as bonafide clips having far more edge silence than spoofs. Codec augmentation never sees the label.
+- **Honest evaluation:** attacks, speakers and test sets used for tuning are held out; test sets are scored once. `python -m audiodf audit` refuses training on hard data errors (duplicate IDs, speakers shared across splits, wrong format).
+- **Earlier branches kept in code:** an SVM on MFCC/LFCC/MGDCC statistics and an RCNN (Log-Mel CNN + BiLSTM) can still be trained and fused (`--branches svm rcnn wavlm`), as can an experimental Whisper-encoder branch. Once WavLM was present they added nothing on eval, so the served model is WavLM alone.
+- **Experimental, not served:** a channel-quality gate (`audiodf/gating`), a classical denoising front end (tested and rejected: it made every call set worse).
+
+## Repository layout
+```
+src/
+  audiodf/
+    config.py            settings (defaults + YAML + AUDIODF_* env overrides)
+    data/                audio, protocols (ASV5/2019/2021), VAD, augmentation, impairments (noise, echo, packet loss),
+                         ffmpeg codecs, call simulation, integrity audit, noise bank
+    features/            SVM and RCNN features
+    models/              wavlm.py (final), whisper.py, svm.py, rcnn.py, ensemble.py
+    training/            pipeline.py and per-branch trainers
+    evaluation/          metrics, benchmark, channel report, call thresholds, live check, serving cost, stream eval
+    inference/           engine.py (scoring + fusion), session.py (per-call streaming state)
+    serving/api.py       FastAPI: /predict, /explain, /health, /metrics, WS /stream/{call_id}
+    streaming/           Kafka producer/consumer and processor
+    explain/             SHAP attribution, faithfulness check, LLM wording, plots
+    intent/              Whisper ASR, scam-intent rules, optional LLM, action policy
+    gating/              channel-quality gate (experiment)
+    monitoring/          Prometheus metrics
+    risk.py, calibrate.py, artifacts.py, cli.py
+  configs/               default.yaml and run6-run9 recipes
+  deploy/                Dockerfile (CPU/GPU), compose, Prometheus, Grafana, k8s manifest, smoke_test.py
+  tests/                 204 tests, no dataset or GPU needed
+  run.py                 one-command training
+experiments/             segmented SVM + CNN-LSTM baseline
+results/                 every training report, evaluation JSON/CSV and log
+ARTIFACT/                model bundles (not in git; DVC pointer files only)
+DATASET/                 simulated call sets and scam-dialogue sets (not in git)
+MODEL_CARD.md  DEMO_GUIDE.md  audit.md  new_plan.md  AudioDeepfakeModel.ipynb
+```
+`ARTIFACT/artifacts` is the final model (run 7, seed 0); `artifacts_run1_asv5` ... `artifacts_run9` are earlier runs. The public datasets (`dataset5`, `dataset19`, `dataset21`, `dataset_itw`, `dataset_noise`) were removed after the project and go in `DATASET/` when re-downloaded. Paths are set in `src/audiodf/config.py` and `src/configs/*.yaml`.
+
+## Quick start
+Needs Python 3.11, `ffmpeg` is bundled via `imageio-ffmpeg`, and the final model bundle in `ARTIFACT/artifacts` (model weights are not in git; the DVC remote is not set up yet, so they exist only on the original machine).
+
+```bash
+cd src
+pip install torch torchaudio                  # pick the build you want first
+pip install -r requirements-dev.txt
+python -m pytest                              # 204 tests, no dataset or GPU needed
+
+python -m audiodf predict call.flac           # one file -> verdict JSON (action, score, latency)
+python -m audiodf explain call.wav --plot out.png        # why: SHAP regions + plain-language reason
+python -m audiodf intent --audio call.wav     # local transcript -> scam intent + voice verdict -> one action
+python -m audiodf serve --port 8000           # API docs at http://localhost:8000/docs
+python -m audiodf benchmark                   # per-stage latency
+```
+Optional cloud wording for explanations: set `AUDIODF_LLM_API_KEY` in your own terminal and add `--provider groq` (also `gemini`, `openrouter`). Without a key a built-in template is used.
+
+**Live streaming.** Over WebSocket `/stream/<call-id>`, send binary frames of 16 kHz mono PCM16; a JSON verdict returns each time a 2 s window completes (from 2 s of speech on, then every 1 s). Send the text frame `end` for the final verdict. Over Kafka: `python -m audiodf consume` (worker) and `python -m audiodf produce call.wav --realtime`.
+
+A step-by-step walkthrough for presenting it is in [DEMO_GUIDE.md](DEMO_GUIDE.md).
+
+## Training and evaluation
+```bash
+cd src
+export AUDIODF_ASV5=../DATASET/dataset5                # ASVspoof 5
+export AUDIODF_DATA=../DATASET/dataset19/LA/LA         # ASVspoof 2019 LA (cross-dataset test)
+
+python run.py                                          # audit -> index -> train -> tune -> test -> bundle
+python run.py --config configs/run7.yaml --eval-utts 30000   # the final recipe (needs DATASET/dataset_noise/)
+python run.py --limit 800                              # smoke test
+
+python -m audiodf audit --dataset asv5                 # integrity audit
+python -m audiodf evaluate --dataset asv21 --eval-utts 30000 --save-scores
+python -m audiodf render-calls                         # simulated VoIP calls from clean ASV5 eval clips
+python -m audiodf calibrate --scores S.csv --protocol P.tsv --tag T --repeat 20   # thresholds on speaker halves
+python -m audiodf live-check --scores S.csv --bundle DIR --tag T   # streaming path vs batched scores
+```
+Reports include EER at the 10 s decision, EER versus seconds of speech (2/4/6/8/10 s), and per-attack and per-codec breakdowns. Every run's training report is in `results/`.
+
+## Deployment
+```bash
+cd src
+docker compose -f deploy/docker-compose.yml up -d      # Kafka, API, worker, Prometheus, Grafana (CPU)
+# NVIDIA GPU: add  -f deploy/docker-compose.gpu.yml  and  --build
+python deploy/smoke_test.py call_fake.flac call_real.flac --kafka    # 12 checks, all should say [ok]
+```
+Grafana at http://localhost:3000 (dashboard "Deepfake voice detection"), Prometheus at http://localhost:9090. CI (`.github/workflows/ci.yml`) runs the tests and builds the image. The docker stack, Kafka, Prometheus and Grafana were run for real; the **Kubernetes manifest (`deploy/k8s/detector.yaml`) is schema-valid but has never run on a cluster**.
+
+## Project history
+The project moved from the hackathon prototype through nine training runs, each judged by a rule written down before the run:
+
+| Run | Change | Outcome (ASV5 eval EER) |
+|---|---|---|
+| 1-3 | SVM + RCNN ensemble; pooled ASV5 + ASVspoof 2019; real-codec augmentation | ~29-33%, a hard benchmark |
+| 4 | WavLM-Base+ branch | 5.4% |
+| 5 | WavLM alone + EnCodec augmentation | 5.5%, worse on real phone channels |
+| 6 | noise, echo, packet loss, G.711 in the training audio | 4.5%, much better on noisy calls |
+| **7** | run 6 without EnCodec | **5.7%, best on calls; served** |
+| 8 | more echo, measured rooms, low-SNR babble | missed its targets; not served |
+| 9 | Whisper-small encoder branch fused with run 7's WavLM | not served (kept as an experiment) |
+
+Full reasoning, mistakes and measurements are in [audit.md](audit.md) and [new_plan.md](new_plan.md).
+
+## Limits
+- **No live bank-call validation has been done.** Simulated calls are not real calls; collect labelled production audio before trusting the thresholds.
+- Real phone channels are the weakest set (83 of 1,000 fakes missed at the verify level); unseen attacks and codecs can do worse.
+- Mostly English read speech; other languages and accents are untested.
+- The scam-intent rules flag 37.8% of normal calls at the highest intent level on an independent dialogue set; treat intent as context only. A cloud LLM did not improve this and was not adopted.
+- Explanations show where in the audio the score came from; they are not proof that audio is fake.
+- Not a substitute for voice-biometric enrolment, call-back procedures or fraud rules.
+
+## Where to read more
+- [MODEL_CARD.md](MODEL_CARD.md): what the model is, results, intended use, limits and licences
+- [DEMO_GUIDE.md](DEMO_GUIDE.md): runnable demo script
+- [src/README.md](src/README.md): code-level documentation, commands and per-run results
+- [audit.md](audit.md) / [new_plan.md](new_plan.md): decision log and the plan this work followed
 
 ## References
 * "Audio Deepfake Detection Using Deep Learning" - Ousama A. Shaaban, Remzi Yildirim.
 * "Deepfake Audio Detection Using Spectrogram-based Feature and Ensemble of Deep Learning Models" - Lam Pham, Phat Lam, Truong Nguyen, Huyen Nguyen, Alexander Schindler.
 * "Deepfake Audio Detection via MFCC features using Machine Learning" - Ameer Hamza, Abdul Rehman Javed, Farkhund Iqbal, Natalia Kryvinska, Ahmad S. Almadhor, Zunera Jalil, Rouba Borghol.
 * "Deep Fake Audio Detection" - Dr Anupama Kumar, Pranathi V, Shreyas R.
-
-## My Contributions
-- Developed and optimized the CNN-LSTM + SVM ensemble model
-- Worked on MFCC and spectrogram-based feature extraction
-- Improved model performance and reduced inference latency
-- Helped integrate the ML pipeline for real-time detection
-- Collaborated on testing and evaluation using accuracy, EER, and FPR metrics
+* J. Traer and J. H. McDermott, "Statistics of natural reverberation enable perceptual separation of sound and space", PNAS 2016 (MIT Impulse Response Survey, used in run 8).
+* Datasets: ASVspoof 5, 2019 LA, 2021 LA, In-the-Wild, MUSAN, RIRS_NOISES, DEMAND, ESC-50, each under its own terms.
