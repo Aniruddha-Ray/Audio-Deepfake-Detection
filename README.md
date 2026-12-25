@@ -162,7 +162,7 @@ The project moved from the hackathon prototype through nine training runs. Most 
 | 5 | WavLM alone + EnCodec augmentation | 5.5%, worse on real phone channels |
 | 6 | noise, echo, packet loss, G.711 in the training audio | 4.5%, much better on noisy calls |
 | **7** | run 6 without EnCodec | **5.7%, best on calls; served** |
-| 8 | more echo, measured rooms, low-SNR babble | missed its targets; not served here; an optional second model in [deepfake-voice-guard](https://github.com/Aniruddha-Ray/deepfake-voice-guard) |
+| 8 | more echo, measured rooms, low-SNR babble | rejected: missed its targets, and misses more fakes than run 7 (89 vs 83 per 1,000 on phone lines) |
 | 9 | Whisper-small encoder branch fused with run 7's WavLM | not served (kept as an experiment) |
 
 Full reasoning, mistakes and measurements are in [audit.md](audit.md) and [new_plan.md](new_plan.md).
