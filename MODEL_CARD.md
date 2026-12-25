@@ -30,7 +30,9 @@ Each set has its own verify level set to flag 10% of genuine ASVspoof 2021 calle
 | ASVspoof 5 eval | 5.74% | n/a |
 | ASVspoof 2019 LA eval | 5.33% | n/a |
 
-Seed-to-seed spread of the missed-fake rate: 0.00 to 0.15 on clean sets, 0.36 to 0.56 on noisy ones. EER is reported but never decides.
+Seed-to-seed spread of the EER: 0.00 to 0.15 points on clean sets, 0.36 to 0.56 on noisy ones. EER is reported but never decides.
+
+**Verification load:** the same level asks 100 of 1,000 genuine callers to verify on phone lines, but 139 on simulated calls v1, 374 with babble noise and 438 on v2.
 
 ## Intended use
 Second opinion in a bank's call-security flow, giving the agent or fraud team a reason to add a check. Demonstration and pilot use.

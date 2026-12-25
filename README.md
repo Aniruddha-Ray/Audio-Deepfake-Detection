@@ -153,7 +153,7 @@ python deploy/smoke_test.py call_fake.flac call_real.flac --kafka    # 12 checks
 Grafana at http://localhost:3000 (dashboard "Deepfake voice detection"), Prometheus at http://localhost:9090. CI (`.github/workflows/ci.yml`) runs the tests and builds the image. The docker stack, Kafka, Prometheus and Grafana were run for real; the **Kubernetes manifest (`deploy/k8s/detector.yaml`) is schema-valid but has never run on a cluster**.
 
 ## Project history
-The project moved from the hackathon prototype through nine training runs, each judged by a rule written down before the run:
+The project moved from the hackathon prototype through nine training runs. Most were judged by limits written down beforehand; run 7 narrowly missed two of its limits and was adopted by a recorded override (`audit.md`, phase 18):
 
 | Run | Change | Outcome (ASV5 eval EER) |
 |---|---|---|
@@ -162,7 +162,7 @@ The project moved from the hackathon prototype through nine training runs, each 
 | 5 | WavLM alone + EnCodec augmentation | 5.5%, worse on real phone channels |
 | 6 | noise, echo, packet loss, G.711 in the training audio | 4.5%, much better on noisy calls |
 | **7** | run 6 without EnCodec | **5.7%, best on calls; served** |
-| 8 | more echo, measured rooms, low-SNR babble | missed its targets; not served |
+| 8 | more echo, measured rooms, low-SNR babble | missed its targets; not served here; an optional second model in [deepfake-voice-guard](https://github.com/Aniruddha-Ray/deepfake-voice-guard) |
 | 9 | Whisper-small encoder branch fused with run 7's WavLM | not served (kept as an experiment) |
 
 Full reasoning, mistakes and measurements are in [audit.md](audit.md) and [new_plan.md](new_plan.md).
